@@ -6262,6 +6262,8 @@ IOReturn XE::wrapDisplay13FBEnableIRQ(IOService *controller) {
 	auto &c=display13FBIRQ;uint64_t record[32] {},check[42] {3};Display13FBIRQIO io {c.base};
 	const auto excluded=controller==callbackXE->adlnTopologyController ?
 		Display13FBTopology::excludedHotplug(callbackXE->adlnPlatform,sizeof(callbackXE->adlnPlatform),callbackXE->adlnOutputWiring) : 0;
+	// Opt-in S3 experiment; boot-args are read outside the IRQ spinlock.
+	const bool s3HPDArm=checkKernelArgument("-wex-s3-hpd-arm");uint32_t s3Arm=0;
 	const auto saved=IOSimpleLockLockDisableInterrupt(c.lock);
 	// Preserve enable evidence even when start rejects its unpublished
 	// controller. Inspect only pipe banks already qualified as powered.
@@ -6279,9 +6281,14 @@ IOReturn XE::wrapDisplay13FBEnableIRQ(IOService *controller) {
     if(c.powerLost && !c.quiescing) {
         c.status=Display13FBIRQ::restoreAfterPowerLoss(io,c.state,c.admittedPipes);
         if(c.status==Display13FBIRQ::Status::Complete){c.powerLost=false;c.rearmPending=false;}
-        else if(Display13FBIRQ::deferRearm(io,c.state,c.admittedPipes))c.rearmPending=true;
+        else if(Display13FBIRQ::deferRearm(io,c.state,c.admittedPipes)) {
+            c.rearmPending=true;
+            // S3: no pipe can run until the connector is seen again.
+            if(s3HPDArm)s3Arm=0xA500U|static_cast<uint32_t>(Display13FBIRQ::armDetection(io,c.state));
+        }
     } else if(!c.quiescing && !c.state.enabled && Display13FBIRQ::deferRearm(io,c.state,c.admittedPipes)) {
         c.status=Display13FBIRQ::Status::Topology;c.rearmPending=true;
+        if(s3HPDArm)s3Arm=0xA600U|static_cast<uint32_t>(Display13FBIRQ::armDetection(io,c.state));
     } else if(Display13FBTopology::multiOutputWiring(callbackXE->adlnOutputWiring)) {
         const auto admitted=__atomic_load_n(&c.admittedPipes,__ATOMIC_ACQUIRE);
 		const auto actual=Display13FBIRQ::readActivePipes(io,admitted,c.state.transcoders);
@@ -6303,6 +6310,11 @@ IOReturn XE::wrapDisplay13FBEnableIRQ(IOService *controller) {
 	IOSimpleLockUnlockEnableInterrupt(c.lock,saved);
 	controller->setProperty("N97FBIRQ",record,sizeof(record));
 	IORegistryEntry::getRegistryRoot()->setProperty("N97FBIRQEnableCheck",check,sizeof(check));
+	if(s3Arm) {
+		// 0xA5xx (power-loss path) / 0xA6xx (deferred path): xx = Status of the detection-only arm.
+		IORegistryEntry::getRegistryRoot()->setProperty("N97S3HPDArm",s3Arm,32);
+		SYSLOG("igfx","S3 HPD detection arm status 0x%x",s3Arm);
+	}
 	if(!check[3])IORegistryEntry::getRegistryRoot()->setProperty("N97FBIRQFirstEnableCheck",check,sizeof(check));
 	return enabled ? kIOReturnSuccess : kIOReturnNotReady;
 }

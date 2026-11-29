@@ -48,6 +48,36 @@ struct IO {
     }
 };
 int main() {
+    // S3 on a fixed HDMI port: every bank reads reset, no pipe can run until
+    // the connector is detected. Arm only PCH/DDI hotplug and both masters;
+    // keep pipe banks masked; a later activation must still install them.
+    {IO io;State s;
+     assert(enable(io,s,0,NativeGT,1,3,0)==Status::Complete && s.active==1);
+     IO cold;cold.wells=0x0C03;cold.r[0x70008]=0;cold.r[DDIControl]=0;
+     cold.r[0xC4004]=0x3F873F07;cold.r[0xC400C]=0;
+     assert(restoreAfterPowerLoss(cold,s,1)==Status::Topology);
+     assert(deferRearm(cold,s,1));
+     s.enabled=false;
+     assert(armDetection(cold,s)==Status::Complete && s.enabled && !s.active);
+     assert((cold.r[DDIControl]&0x88)==0x88);
+     assert((cold.r[0xC400C]&pchOwned(s))==pchOwned(s) && !(cold.r[0xC4004]&pchOwned(s)));
+     assert((cold.r[Master]&Enable) && (cold.r[GfxMaster]&Enable));
+     for(unsigned p=0;p<3;++p)assert(cold.r[PipeIIR(p)+4]==0);
+     // A long pulse on DDI-B is delivered while no pipe is armed.
+     cold.r[0xC4008]=1U<<17;cold.r[DDIControl]|=2U<<4;cold.r[Master]=Enable|(1U<<23);
+     auto e=collect(cold,s);
+     assert(e.status==Status::Complete && e.hotplug==(1U<<2));
+     assert(!cold.r[0xC4008] && !(cold.r[DDIControl]&0x30));
+     // Second arm is refused; full rearm follows the native pipe activation.
+     assert(armDetection(cold,s)==Status::Unavailable);
+     cold.wells=0xFC0F;cold.r[0x70008]=0xC0000000;
+     assert(restoreAfterPowerLoss(cold,s,1)==Status::Complete && s.active==1 && s.enabled);
+     assert((cold.r[PipeIIR(0)+4]&(PipeOwned&~4U))==(PipeOwned&~4U));}
+    // DSI and Type-C topologies keep their existing deferred path.
+    {IO io;State s;s.transcoders.dsi0Pipe=0;
+     io.r[0x70008]=0;io.r[0x7B008]=0xC0000000;io.r[0x6B400]=0x80000006;
+     assert(enable(io,s,0,NativeGT,1,0,0)==Status::Complete);
+     s.enabled=false;assert(armDetection(io,s)==Status::Topology);}
     // Cold wake erased both peer IRQ banks and HPD programming. Restore only
     // actually restarted pipes, while re-enabling both selected connectors.
     {IO io;State s;s.transcoders.dsi0Pipe=0;

@@ -275,6 +275,44 @@ template<class IO> Status restoreAfterPowerLoss(IO &io,State &s,uint32_t allowed
     s.enabled=false;s.active=0;
     return enable(io,s,s.excludedPCH,NativeGT,actual.active,s.ports,s.typeC);
 }
+// After total display power loss (S3) every armed bank reads back as reset
+// state, including SHOTPLUG_CTL_DDI's HPD enables. restoreAfterPowerLoss
+// needs an active pipe, but the native framebuffer only modesets once it
+// sees the connector, so a fixed HDMI/DP output deadlocks dark and the GT
+// master stays off (render stamps complete only on timeout). Arm only the
+// fixed-port PCH hotplug detectors and both masters; pipe banks stay masked.
+// The native enablePipe/VBL boundary later re-enters restoreAfterPowerLoss
+// (rearmPending) and performs the full bank install via enable().
+template<class IO> Status armDetection(IO &io,State &s) {
+    if(!s.begun || s.faulted || s.enabled)return Status::Unavailable;
+    if(s.transcoders.dsi0Pipe!=UINT32_MAX || (s.ports&0x78) || !(s.ports&7))return Status::Topology;
+    if(!available(io))return Status::Unavailable;
+    const auto wells=io.read(Driver);
+    if(wells==UINT32_MAX || (wells&3)!=3)return Status::Power;
+    const auto pchIER=io.read(0xC400C),pchIMR=io.read(0xC4004);
+    if(pchIER==UINT32_MAX || pchIMR==UINT32_MAX)return Status::Readback;
+    if((pchIER&~pchIMR)&~(pchOwned(s)|s.excludedPCH))return Status::ForeignIRQ;
+    const auto gfx=io.read(GfxMaster);
+    if(gfx==UINT32_MAX || (gfx&((3U)|(3U<<29))&~NativeGT))return Status::ForeignIRQ;
+    io.write(Master,0);
+    if(s.excludedPCH) {
+        io.write(0xC4004,io.read(0xC4004)|s.excludedPCH);
+        io.write(0xC400C,io.read(0xC400C)&~s.excludedPCH);
+    }
+    const auto ddi=io.read(DDIControl);
+    if(ddi==UINT32_MAX)return Status::Readback;
+    io.write(DDIControl,(ddi&~0x3333U)|ddiMask(s,8)|(ddi&ddiMask(s,3)));
+    io.write(0xC4004,io.read(0xC4004)&~pchOwned(s));
+    io.write(0xC400C,io.read(0xC400C)|pchOwned(s));
+    const auto stale=io.read(0xC4008)&pchOwned(s);if(stale)io.write(0xC4008,stale);
+    if((io.read(DDIControl)&ddiMask(s,8))!=ddiMask(s,8) ||
+       (io.read(0xC400C)&pchOwned(s))!=pchOwned(s) || (io.read(0xC4004)&pchOwned(s)))return Status::Readback;
+    // collect() requires enabled; with active==0 it accepts PCH HPD and
+    // rejects any pipe bit, which stays masked until the full rearm.
+    s.active=0;s.enabled=true;
+    io.write(GfxMaster,Enable);io.write(Master,Enable);
+    return (io.read(Master)&Enable) && (io.read(GfxMaster)&Enable) ? Status::Complete : Status::Readback;
+}
 // A previously installed IRQ owner may be resumed before its pipe. Keep this
 // temporary absence distinct from enable()'s permanent topology/IRQ failures.
 // Reference: jkbuha/WhateverXe cf51935, resume rearm; native enablePipe arms VBL

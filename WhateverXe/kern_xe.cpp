@@ -9956,7 +9956,7 @@ void XE::adlnWMSetup(OSObject *plane,OSObject *path,bool cursor) {
 		const auto range=Display13DBUF::hardwareRange(c.dbuf,pipe,rangeRaw);
 		const auto ctl=Display13FBMemory::field<uint32_t>(plane,0x100),ipc=powered ? io.read(0x45004) : UINT32_MAX;
 		const auto cursorMode=powered && cursor ? io.read(0x70080+bank) : 0;
-		const bool rgbSupported=Display13WM::supportedRGBControl(ctl);
+		const bool rgbSupported=Display13WM::supportedPrimaryControl(ctl);
 		const bool yTiled=!cursor && ((ctl>>10)&7)==4;
 		const uint32_t width=cursor ? Display13FBMemory::field<uint32_t>(fb,0x4278) : (Display13FBMemory::field<uint32_t>(plane,0x11C)&0x1FFF)+1;
 		const auto htotal=(Display13FBMemory::field<uint16_t>(path,0x13A)&0x3FFF)+1;
@@ -11059,7 +11059,7 @@ void XE::wrapAlderLakeNPlanarDBUFWrite(void *access,uint64_t reg,uint32_t value)
 	const bool associated=plane && binding.status==TGLFBBinding::Status::Complete && binding.pipe==pipe &&
 		Display13FBMemory::boundPipe(c.pipe,fb)==pipe && Display13FBMemory::field<void *>(plane,0x90)==access && access==c.access &&
 		Display13FBMemory::field<uint32_t>(plane,0xA0)==reg && Display13FBMemory::field<uint32_t>(plane,0x10C)==value &&
-		Display13WM::supportedRGBControl(Display13FBMemory::field<uint32_t>(plane,0x100)) && adlnWriterMappingBound();
+		Display13WM::supportedPrimaryControl(Display13FBMemory::field<uint32_t>(plane,0x100)) && adlnWriterMappingBound();
 	if(callbackXE->display13FBDBUFHooksReady && associated && c.engineEnabled && !c.memoryFaulted && !c.clockFaulted &&
 		!c.bridge.state.faulted && !c.watermarkFaulted && !c.pipe[pipe].destroyingPath && !c.pipe[pipe].wmProgramming && !c.pipe[pipe].wmCommitting) {
 		Display13FBDBUFIO io {c.map};const auto range=Display13DBUF::hardwareRange(c.dbuf,pipe,value);

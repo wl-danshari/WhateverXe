@@ -140,6 +140,21 @@ inline bool supportedRGBControl(uint32_t ctl) {
     return ctl!=UINT32_MAX && (format==4 || format==8) && (tile==0 || tile==4) &&
         !(ctl&((1U<<15)|(1U<<4)|3U)); // No CCS/media compression or rotation.
 }
+// Direct-to-display video (AVFoundation fullscreen) flips the primary to
+// packed YUV 4:2:2 (format 0, two bytes per pixel, YUV order in bits 17:16).
+// It is a single-plane format with no chroma plane. Admit it to the primary
+// WM/DDB path using the four-byte RGB budget: at two bytes per pixel the
+// Y-tile minimum (8 lines x 2 bytes) equals the RGB one (4 lines x 4 bytes)
+// and linear/method1 levels are conservatively over-allocated. Planar
+// NV12/P01x (formats 2/6/...) still need a linked Y plane and stay rejected.
+inline bool packedYUV422Control(uint32_t ctl) {
+    const auto tile=(ctl>>10)&7,format=(ctl>>23)&31;
+    return ctl!=UINT32_MAX && format==0 && (tile==0 || tile==4) &&
+        !(ctl&((1U<<15)|(1U<<4)|3U));
+}
+inline bool supportedPrimaryControl(uint32_t ctl) {
+    return supportedRGBControl(ctl) || packedYUV422Control(ctl);
+}
 // Wa_22012358565: ADL-P Display13 needs one programmable slot for a
 // four-byte RGB primary. Preserve format, tiling and all unrelated fields.
 inline uint32_t arbitrationControl(uint32_t control) {
@@ -358,7 +373,7 @@ template<class IO> Latch latch(IO &io,const Snapshot &s) {
         // unqualified until a later enabled plane passes the full proof.
         const bool preparing=plane!=UINT32_MAX && !(plane&Enabled);
         if(pipe==UINT32_MAX || plane==UINT32_MAX || cursor==UINT32_MAX || (pipe&0xC0000000)!=0xC0000000 ||
-           (!preparing && (!(plane&Enabled) || !supportedRGBControl(plane) || (((plane>>10)&7)==4)!=s.primary->yTiled)) ||
+           (!preparing && (!(plane&Enabled) || !supportedPrimaryControl(plane) || (((plane>>10)&7)==4)!=s.primary->yTiled)) ||
            bool(cursor&0x27)!=s.cursorActive || (s.cursorActive && !cursorMatches(cursor,s.cursor->width))) {r.status=Status::Conflict;return r;}
         // No autonomous DSB writer is admitted by this direct-MMIO proof.
         for(unsigned p=1;p<5;++p) {

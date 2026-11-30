@@ -170,6 +170,14 @@ int main() {
     assert(!supportedRGBControl(0x91001000) && !supportedRGBControl(0x90801000));
     assert(!supportedRGBControl(0x94001408) && !supportedRGBControl(0x94009008));
     assert(!supportedRGBControl(0x94001018) && !supportedRGBControl(0x94001009));
+    // AVFoundation direct scanout captured on N150: packed YUV 4:2:2, Y-tiled.
+    assert(!supportedRGBControl(0x80011008) && packedYUV422Control(0x80011008));
+    assert(supportedPrimaryControl(0x80011008) && supportedPrimaryControl(0x94001008));
+    assert(packedYUV422Control(0x80010000) && !packedYUV422Control(0x94001008));
+    assert(!packedYUV422Control(0x91001000) && !packedYUV422Control(0x90801000));
+    assert(!packedYUV422Control(0x80019008) && !packedYUV422Control(0x80011018));
+    assert(!packedYUV422Control(0x80011009) && !packedYUV422Control(0x80011808));
+    assert(!supportedPrimaryControl(UINT32_MAX));
     const auto y0=yTiledLevel(1920,2200,148500000,3,642);
     assert(y0.enable && y0.blocks==62 && y0.lines==4 && y0.minimum==123);
     const auto y51=yTiledLevel(1920,2200,148500000,54,642);

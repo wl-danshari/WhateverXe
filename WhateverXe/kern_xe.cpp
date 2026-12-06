@@ -4908,6 +4908,34 @@ static bool adlnGTPowerSerialize(void *target,void *,OSSerialize *serializer) {
  auto data=OSData::withBytes(q,sizeof(q));if(!data)return false;
  const bool ok=data->serialize(serializer);data->release();return ok;
 }
+// Live, read-only display watermark readout for pipe A (schema 1): compares the
+// fresh-boot (GOP handoff) and post-display-wake states. Fresh boot holds the
+// package at PC3 (no PC6/PC8, +0.7 W); after one display sleep/wake PC8 returns.
+// q: rev, valid, ns, PWR_WELL_CTL2 0x45404, controller 0x1B0B (native WM0-only),
+// 0x1B4C (IPC), 0x45004, PLANE_BUF_CFG_1_A 0x7027C, PLANE_WM_1_A 0..7 (0x70240..),
+// PLANE_WM_TRANS_1_A 0x70268, CUR_WM_A 0..7 (0x70140..), CUR_WM_TRANS_A 0x70168,
+// CUR_BUF_CFG_A 0x7017C, read number. Reads only when pipe A is powered.
+static bool adlnWMLiveSerialize(void *target,void *,OSSerialize *serializer) {
+ static uint32_t reads=0;
+ uint64_t q[33] {1};auto &c=display13FBPower;
+ q[32]=__atomic_fetch_add(&reads,1U,__ATOMIC_RELAXED);
+ if(q[32]<1024 && target && c.controller==target && c.map && c.map->getLength()==0x1000000 && c.map->getVirtualAddress()) {
+  auto base=reinterpret_cast<volatile uint8_t *>(c.map->getVirtualAddress());
+  auto rd=[&](uint32_t o)->uint32_t{return *reinterpret_cast<volatile uint32_t *>(base+o);};
+  uint64_t t;clock_get_uptime(&t);absolutetime_to_nanoseconds(t,q+2);
+  q[3]=rd(0x45404);
+  q[4]=Display13FBMemory::field<uint8_t>(target,0x1B0B);q[5]=Display13FBMemory::field<uint8_t>(target,0x1B4C);
+  if(Display13FBIRQ::powered(static_cast<uint32_t>(q[3]),0)) {
+   q[6]=rd(0x45004);q[7]=rd(0x7027C);
+   for(unsigned i=0;i<8;++i)q[8+i]=rd(0x70240+4*i);
+   q[16]=rd(0x70268);
+   for(unsigned i=0;i<8;++i)q[17+i]=rd(0x70140+4*i);
+   q[25]=rd(0x70168);q[26]=rd(0x7017C);q[1]=1;
+  }
+ }
+ auto data=OSData::withBytes(q,sizeof(q));if(!data)return false;
+ const bool ok=data->serialize(serializer);data->release();return ok;
+}
 // Memory init precedes native PowerWell init. Own an uncached BAR mapping
 // here; it authorizes only GGTT reads and the two reserved auxiliary spans.
 // Keep backing pinned on partial-write/start failure through reboot.
@@ -8893,6 +8921,9 @@ bool XE::wrapDisplay13FramebufferStart(IOService *that,IOService *provider) {
   that->setProperty("N97SharedFramebuffer",shared,sizeof(shared));
   if(auto power=OSSerializer::forTarget(that,adlnGTPowerSerialize)) {
    that->setProperty("N97GTPowerSample",power);power->release();
+  }
+  if(auto wm=OSSerializer::forTarget(that,adlnWMLiveSerialize)) {
+   that->setProperty("N97FBWMLive",wm);wm->release();
   }
  }
 	IORegistryEntry::getRegistryRoot()->setProperty("N97FramebufferStartAccepted",accepted);

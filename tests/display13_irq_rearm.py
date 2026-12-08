@@ -23,6 +23,8 @@ struct IORegistryEntry:OSObject {static IORegistryEntry*getRegistryRoot(){static
 constexpr unsigned kIOReturnNotReady=1,kIOReturnSuccess=0;
 bool locked=false;unsigned IOSimpleLockLockDisableInterrupt(void*){assert(!locked);locked=true;return 0;}
 void IOSimpleLockUnlockEnableInterrupt(void*,unsigned){assert(locked);locked=false;}
+bool checkKernelArgument(const char*){return false;} // -wex-s3-hpd-arm off: its arm is covered by display13_fb_irq.
+#define SYSLOG(...) ((void)0)
 struct {IO *base;State state;void *lock=nullptr;bool quiescing=false,powerLost=false,rearmPending=false;
  uint32_t admittedPipes=7,blockedPipes=0;Status status=Status::Unavailable;}display13FBIRQ;
 struct Display13FBIRQIO {

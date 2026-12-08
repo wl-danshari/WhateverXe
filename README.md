@@ -1,5 +1,7 @@
 # WhateverXe
 
+> **This fork, branch `adln`:** Alder Lake-N / Twin Lake (N100, N150, N200, N305) patch stack and idle-power results. See **[ADLN.md](ADLN.md)**.
+
 [日本語](README_ja.md)
 
 WhateverXe is a Lilu plugin, derived from WhateverGreen, that adapts Apple graphics drivers for selected Intel Xe-LP integrated GPUs.

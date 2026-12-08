@@ -18,18 +18,21 @@ This fork tracks [b00t0x/WhateverXe](https://github.com/b00t0x/WhateverXe) and c
 | macOS | Tahoe 26, OpenCore |
 | Reference OS | Linux Mint 22.3 (kernel 7.0), dual boot |
 
-Boot-args used: `-allow3d -disablegfxfirmware -wex-s3-hpd-arm wexgtpg=0x1e` (plus debug args).
+Boot-args used: `-allow3d -disablegfxfirmware -wex-s3-hpd-arm` (plus debug args).
+
+BIOS: Audio DSP **disabled** (see results below).
 
 ## Patches
 | # | Patch | Default | Status |
 |---|---|---|---|
 | 1 | Arm fixed-port hotplug detection after S3 power loss (`-wex-s3-hpd-arm`) | off | **Fixes dark HDMI after S3 wake.** In daily use. |
 | 2 | Admit packed YUV 4:2:2 primary planes to WM/DDB | — | Lets WM/DDB accept packed YUV 4:2:2 primaries (video direct scanout) instead of rejecting them. In daily use. |
-| 4 | Add `GT0_PERF_LIMIT_REASONS` to `N97GTPowerSample` | — | Read-only diagnostic. Shows the GT capped at 750 MHz by a pcode limit (bit 8). |
-| 5 | Opt-in GT power gating (`wexgtpg=<mask>`) | off | Programs PG_ENABLE 0xA210 / media PG hysteresis 0xA0C4 like Linux (0x1E / 0x19). Applies cleanly; effect on the 750 MHz cap under test. |
-| 6 | Live pipe-A watermark readout (`N97FBWMLive`) | — | Read-only diagnostic for DDB/WM state across display wakes. |
+| 3 | Live pipe-A watermark readout (`N97FBWMLive`) | — | Read-only diagnostic for DDB/WM state across display wakes. Kept while the black-screen-after-wake issue is open. |
 
-(Patch 3, an opt-in CDCLK ceiling, was dropped: lowering CDCLK saved no measurable power.)
+Dropped after testing:
+- CDCLK ceiling (`wexcdclk`): lowering CDCLK saved no measurable power.
+- `GT0_PERF_LIMIT_REASONS` in `N97GTPowerSample`: read-only; its job (finding the reason for the 750 MHz GT cap) is done.
+- GT power gating (`wexgtpg=<mask>`, PG_ENABLE 0xA210 / 0xA0C4 like Linux): no effect on the 750 MHz cap (same frequency and Metal throughput with and without).
 
 ## Idle power results (package power, RAPL)
 | State | macOS before | macOS now | Linux |
@@ -39,12 +42,13 @@ Boot-args used: `-allow3d -disablegfxfirmware -wex-s3-hpd-arm wexgtpg=0x1e` (plu
 
 Main contributors found:
 - **TCSS (Type-C subsystem) never idled under macOS** (~0.5 W). Fixed outside WhateverXe by a small kext that cycles the TCSS xHCI through TC-cold once after boot and after every wake.
-- **Fresh-boot display power wells (~0.7 W)**: GOP leaves PWR_WELL_CTL2 = 0xFC0F (PW1, PW2, PW_A, PW_B, PW_C); the adopted boot path keeps them until the first display power-down (then 0x0C03). Work in progress: release boot-only wells through the native refcounted path.
+- **Fresh boot ~0.7 W higher until the first display sleep: the Audio DSP**, not WhateverXe. With no macOS driver, the enabled DSP kept the PCH link busy (~3,500 `PC2R_DMI_OUT_OF_L1` package-C-state breaks/s, package stuck at PC3) until the first display power-down. Disabling the Audio DSP in BIOS (HD Audio itself stays enabled) gives PC8 right after boot. Found with IOReport `pmtelemetry_cpu` break causes; a display-asleep sample went to 0 breaks/s, and NVMe, Ethernet and USB were ruled out by unplugging.
+  - The boot display power wells GOP leaves on (PWR_WELL_CTL2 0xFC0F, released at the first display power-down to 0x0C03) were tested and **ruled out**: releasing PW2/PW_B/PW_C early changed nothing.
 - Ruled out: MSR/XCPM settings, CDCLK, FBC, SAGV (disabled in BIOS), watermarks, NVMe L1.2, GT RC6 (100 % parked at idle).
 
 ## Known issues on ADL-N
 - **Black desktop (cursor only) after display wake, rare.** Primary plane switches to a Y-tiled surface (likely direct scanout of a full-screen app, e.g. Screen Sharing); the WM latch proof reports Conflict, and the sticky fault blocks all further updates until reboot. Captures and analysis available; fix under investigation.
-- GT frequency capped at 750 MHz (RP0 1000 MHz) — pcode limit reason bit 8.
+- GT frequency capped at 750 MHz under load (requests 1000 MHz): GT0_PERF_LIMIT_REASONS bit 8 (PL4), a firmware limit. ~135 G FMA/s in a Metal compute loop = 24 EU × 8 lanes × 750 MHz.
 - No DMC / GuC / HuC firmware loading (Linux uses DMC for DC5 with the display off).
 
 ## Build
